@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Smash Notes — Roy / Chrom</title>
+  <link rel="icon" href="./icon.png" />
+  <link rel="apple-touch-icon" href="./icon.png" />
+  <link rel="stylesheet" href="./style.css" />
+  <script src="./vue.global.prod.js"></script>
+</head>
+<body>
+  <div id="app">
+    <header>
+      <div class="top-bar">
+        <div class="app-title">⚔️ Smash Notes</div>
+        <div class="toolbar">
+          <button class="btn" :class="{ 'btn-primary': editMode }" @click="editMode = !editMode">
+            {{ editMode ? '✓ Terminer' : '✏️ Éditer' }}
+          </button>
+          <button class="btn" @click="exportJSON" title="Exporter">💾</button>
+          <button class="btn" @click="triggerImport" title="Importer">📂</button>
+          <input type="file" ref="fileInput" accept=".json" style="display:none" @change="importJSON" />
+        </div>
+      </div>
+
+      <div class="selectors">
+        <div class="select-group">
+          <select v-model="selectedMatchup" @change="onMatchupChange">
+            <option v-for="(m, name) in data.matchups" :key="name" :value="name">{{ name }}</option>
+          </select>
+          <button class="btn btn-sm" @click="addMatchup">+</button>
+        </div>
+        <div class="select-group">
+          <select v-model="selectedPlayer">
+            <option v-for="(p, pName) in currentMatchup.players" :key="pName" :value="pName">{{ pName }}</option>
+          </select>
+          <button class="btn btn-sm" @click="addPlayer">+</button>
+        </div>
+      </div>
+    </header>
+
+    <main>
+      <div v-if="currentCategories.length === 0" class="empty">
+        Aucune note pour <strong>{{ selectedMatchup }} ({{ selectedPlayer }})</strong>.<br/>
+        Active le mode ✏️ Éditer pour ajouter une catégorie.
+      </div>
+
+      <!-- NIVEAU 1 : CATÉGORIES -->
+      <div v-for="(cat, cIdx) in currentCategories" :key="cat.id" class="cat-card">
+        <div class="cat-header" @click="cat.open = !cat.open">
+          <span>{{ cat.title }}</span>
+          <span class="chev" :class="{ open: cat.open }">▶</span>
+        </div>
+
+        <div v-if="cat.open" class="cat-body">
+          <!-- NIVEAU 2 : SOUS-CATÉGORIES -->
+          <div v-for="(sub, sIdx) in cat.subcategories" :key="sub.id" class="sub-card">
+            <div class="sub-header" @click="sub.open = !sub.open">
+              <span>{{ sub.title }}</span>
+              <span class="chev" :class="{ open: sub.open }">▶</span>
+            </div>
+
+            <div v-if="sub.open" class="sub-body">
+              <!-- NIVEAU 3 : OPTIONS / COUPS -->
+              <div v-for="(opt, oIdx) in sub.options" :key="opt.id" class="opt-card">
+                <div class="opt-header" @click="opt.open = !opt.open">
+                  <div class="opt-left">
+                    <span class="dot" :class="opt.strength"></span>
+                    <span class="opt-name">{{ opt.move }}</span>
+                    <span v-if="opt.tag === 'opti'" class="badge opti">⭐ OPTI</span>
+                    <span v-if="opt.tag === 'freq'" class="badge freq">🔥 FREQ</span>
+                  </div>
+                  <span class="chev" :class="{ open: opt.open }">▶</span>
+                </div>
+
+                <div v-if="opt.open" class="opt-why">
+                  <div>{{ opt.why }}</div>
+
+                  <!-- NIVEAU 4 : DÉTAILS TECHNIQUES -->
+                  <div v-if="opt.details">
+                    <span class="tech-toggle" @click.stop="opt.techOpen = !opt.techOpen">
+                      {{ opt.techOpen ? '▾ Masquer détails techniques' : '▸ Détails techniques / Follow-ups / DI' }}
+                    </span>
+                    <div v-if="opt.techOpen" class="tech-box">{{ opt.details }}</div>
+                  </div>
+
+                  <div v-if="editMode" class="edit-bar">
+                    <button class="btn btn-sm" @click.stop="openOptModal(cIdx, sIdx, oIdx)">Modifier</button>
+                    <button class="btn btn-sm btn-danger" @click.stop="deleteOption(cIdx, sIdx, oIdx)">Supprimer</button>
+                  </div>
+                </div>
+              </div>
+
+              <div v-if="editMode" class="edit-bar">
+                <button class="btn btn-sm btn-primary" @click="openOptModal(cIdx, sIdx, null)">+ Coup / Option</button>
+                <button class="btn btn-sm btn-danger" @click="deleteSub(cIdx, sIdx)">Suppr. sous-cat.</button>
+              </div>
+            </div>
+          </div>
+
+          <div v-if="editMode" class="edit-bar">
+            <button class="btn btn-sm btn-primary" @click="addSubcategory(cIdx)">+ Sous-catégorie</button>
+            <button class="btn btn-sm btn-danger" @click="deleteCategory(cIdx)">Suppr. catégorie</button>
+          </div>
+        </div>
+      </div>
+
+      <div v-if="editMode" style="margin-top: 14px; text-align: center;">
+        <button class="btn btn-primary" @click="addCategory">+ Nouvelle Catégorie (Niveau 1)</button>
+      </div>
+    </main>
+
+    <!-- MODALE AJOUT / ÉDITION OPTION -->
+    <div v-if="modal.show" class="modal-bg" @click.self="modal.show = false">
+      <div class="modal">
+        <h3>{{ modal.oIdx === null ? 'Ajouter une option' : 'Modifier l\'option' }}</h3>
+        <div class="field">
+          <label>Nom du coup / option</label>
+          <input v-model="modal.form.move" placeholder="Ex: Landing Fair" />
+        </div>
+        <div class="field">
+          <label>Force de l'option (Pastille)</label>
+          <select v-model="modal.form.strength">
+            <option value="strong">🟢 Option Forte</option>
+            <option value="weak">🔴 Option Faible / Risquée</option>
+            <option value="neutral">⚪ Neutre / Info</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>Priorité / Usage (Badge)</label>
+          <select v-model="modal.form.tag">
+            <option value="none">Aucun</option>
+            <option value="opti">⭐ Optimale perso</option>
+            <option value="freq">🔥 Très fréquente</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>Niveau 3 — Explication fonctionnelle (Pourquoi ?)</label>
+          <textarea rows="3" v-model="modal.form.why"></textarea>
+        </div>
+        <div class="field">
+          <label>Niveau 4 — Détails techniques (Follow-ups, %, DI)</label>
+          <textarea rows="4" v-model="modal.form.details"></textarea>
+        </div>
+        <div class="modal-actions">
+          <button class="btn" @click="modal.show = false">Annuler</button>
+          <button class="btn btn-primary" @click="saveOption">Enregistrer</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Chargement des données puis de l'app -->
+  <script src="./data/default-data.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
